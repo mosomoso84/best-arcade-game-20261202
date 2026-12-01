@@ -1,53 +1,57 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot presses (start or
-// restart, pause) are queued as bit flags and taken once by the loop, so a press between two
-// frames is never lost and never counted twice.
+// Keyboard and mouse, reduced to two per-frame questions: which way does the pilot
+// want to move, and which one-frame actions did the keys just trigger? Edges are
+// latched on keydown and drained once per frame, so a press is never missed and a
+// held key never repeats an action.
+export const ACTION_CONFIRM = 1; // Space / Enter / click: start, restart
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+const MOVE_KEYS = {
+  ArrowLeft: -1, KeyA: -1,
+  ArrowRight: 1, KeyD: 1,
+};
+const VERT_KEYS = {
+  ArrowUp: -1, KeyW: -1,
+  ArrowDown: 1, KeyS: 1,
+};
 
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
-
-export function createInput(target) {
-  let left = false;
-  let right = false;
-  let actions = 0;
+export function createInput(canvas) {
+  const down = new Set();
+  let latched = 0;
 
   window.addEventListener('keydown', (event) => {
-    if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else return;
-    event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointerdown', () => {
-    actions |= ACTION_CONFIRM;
+    if (MOVE_KEYS[event.code] !== undefined || VERT_KEYS[event.code] !== undefined || event.code === 'Space' || event.code === 'Enter') {
+      event.preventDefault();
+    }
+    if (event.repeat) return;
+    if (event.code === 'Space' || event.code === 'Enter') latched |= ACTION_CONFIRM;
+    down.add(event.code);
   });
 
-  return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    direction() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
-    },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-  };
+  window.addEventListener('keyup', (event) => {
+    down.delete(event.code);
+  });
+
+  canvas.addEventListener('mousedown', () => {
+    latched |= ACTION_CONFIRM;
+  });
+
+  // A frame's movement intent as { dx, dy } in -1..1, read straight from key state
+  // so a direction change lands in the very frame the key moved.
+  function direction() {
+    const dx = (down.has('ArrowRight') || down.has('KeyD') ? 1 : 0) + (down.has('ArrowLeft') || down.has('KeyA') ? -1 : 0);
+    const dy = (down.has('ArrowDown') || down.has('KeyS') ? 1 : 0) + (down.has('ArrowUp') || down.has('KeyW') ? -1 : 0);
+    return { dx, dy };
+  }
+
+  function firing() {
+    return down.has('Space');
+  }
+
+  /** The actions latched since the last drain (ACTION_CONFIRM bits). */
+  function takeActions() {
+    const actions = latched;
+    latched = 0;
+    return actions;
+  }
+
+  return { direction, firing, takeActions };
 }
